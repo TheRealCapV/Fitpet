@@ -4,7 +4,7 @@ const CACHE = 'fitpet-shell-v3';
 self.addEventListener('install', e => {
   self.skipWaiting();
   // Warm the cache with the app shell so the very first reload-after-eviction is instant too.
-  e.waitUntil(caches.open(CACHE).then(c => c.add('./').catch(() => {})));
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(['./', './fitpet.html'].map(u => c.add(u).catch(() => {})))));
 });
 self.addEventListener('activate', e => e.waitUntil((async () => {
   // Drop any old cache versions, then take control of open pages
@@ -42,7 +42,7 @@ self.addEventListener('fetch', e => {
       } catch (_) {
         // Offline — fall back to whatever shell we have
         return (await cache.match(req, { ignoreSearch: true }))
-            || (await cache.match('./', { ignoreSearch: true }))
+            || (await cache.match('./fitpet.html', { ignoreSearch: true }))
             || Response.error();
       }
     })());
@@ -67,8 +67,8 @@ let _pendingNotif = false; // true after timer ends, waiting for app to be backg
 async function showRestNotif() {
   await self.registration.showNotification('FitPet — Rest Over! 💪', {
     body:     'Time to hit your next set!',
-    icon:     'pets/rhino_t0.png',
-    badge:    'pets/rhino_t0.png',
+    icon:     'app-icon.png',
+    badge:    'app-icon.png',
     tag:      'fitpet-rest-timer',
     renotify: true,
     vibrate:  [200, 100, 200],
@@ -117,14 +117,15 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
       if (clients.length) {
-        const client = clients[0];
+        const client = clients.find(c => /fitpet\.html/.test(c.url));
+        if (!client) return self.clients.openWindow('./fitpet.html#log');
         client.focus();
         // Post message to tell the app to show the log page
         client.postMessage({ type: 'OPEN_LOG' });
         return;
       }
       // App not open — open it with a hash so it can navigate on load
-      self.clients.openWindow('./index.html#log');
+      self.clients.openWindow('./fitpet.html#log');
     })
   );
 });
