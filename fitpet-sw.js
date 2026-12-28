@@ -36,7 +36,8 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
-        const res = await fetch(req);
+        // no-cache: always ask the server. GitHub Pages lets browsers reuse a page for 10 minutes otherwise.
+        const res = await fetch(req, { cache: 'no-cache' });
         if (res && res.status === 200 && res.type === 'basic') cache.put(req, res.clone());
         return res;
       } catch (_) {
