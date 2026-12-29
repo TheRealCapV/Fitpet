@@ -2997,26 +2997,27 @@ tr.prev-applied td{animation:prev-flash .5s ease;}
       <span class="card-title">Shop</span>
       <span class="gold-badge" style="font-size:13px;padding:6px 14px;"><span class="coin-icon"></span><span id="shopGoldDisplay">0</span></span>
     </div>
+    <div class="shop-deal" id="shopDeal" style="display:none;"></div>
     <div class="shop-grid">
       <div class="shop-item shop-item-basic">
         <div class="shop-chest"><img data-egg="basic" alt=""></div>
         <div class="shop-name">Plain Egg</div>
         <div class="shop-desc">Common · Rare · Epic</div>
-        <div class="shop-price"><span class="coin-icon"></span> 300</div>
+        <div class="shop-price" data-price="basic"><span class="coin-icon"></span> 300</div>
         <button class="shop-btn shop-btn-basic" onclick="buyCase('basic')">Buy</button>
       </div>
       <div class="shop-item shop-item-rare">
         <div class="shop-chest"><img data-egg="rare" alt=""></div>
         <div class="shop-name">Speckled Egg</div>
         <div class="shop-desc">Rare · Epic · Legendary</div>
-        <div class="shop-price"><span class="coin-icon"></span> 1,000</div>
+        <div class="shop-price" data-price="rare"><span class="coin-icon"></span> 1,000</div>
         <button class="shop-btn shop-btn-rare" onclick="buyCase('rare')">Buy</button>
       </div>
       <div class="shop-item shop-item-legendary">
         <div class="shop-chest"><img data-egg="legendary" alt=""></div>
         <div class="shop-name">Golden Egg</div>
         <div class="shop-desc">Epic &amp; Legendary</div>
-        <div class="shop-price"><span class="coin-icon"></span> 5,000</div>
+        <div class="shop-price" data-price="legendary"><span class="coin-icon"></span> 5,000</div>
         <button class="shop-btn shop-btn-legendary" onclick="buyCase('legendary')">Buy</button>
       </div>
     </div>
@@ -7882,7 +7883,7 @@ function renderBoostStatus() {
 function buyCase(type) {
   const p = getP();
   if (!p) return;
-  const cost = CASE_COSTS[type];
+  const cost = eggCost(type, p);
   if ((p.gold || 0) < cost) {
     showToast('— Need {coin} ' + cost.toLocaleString() + ' — keep leveling up!');
     return;
@@ -8436,8 +8437,6 @@ const ALL_SKINS = [
   { id:'iron-rhino',       name:'Kevin',             rarity:'common',    emoji:'🦆', desc:'A completely ordinary duck named Kevin. Has no idea.' },
   { id:'spark-rabbit',     name:'Static Duckling',   rarity:'common',    emoji:'🐤', desc:'Rubbed against one balloon too many.' },
   { id:'chalk-panda',      name:'Chalk Duck',        rarity:'common',    emoji:'🤍', desc:'Chalks up before every lift. Has never lifted.' },
-  // SECRET — hidden everywhere until its code is typed in on the Ducks page
-  { id:'bunnyjeff',        name:'BunnyJeff',         rarity:'common',    emoji:'🐰', secret:true, desc:'Not a duck. Rolled up in a gold chain and never left. You weren’t supposed to find him.' },
   // RARE — stronger drop pool
   { id:'ember-wolf',       name:'Ember Duck',        rarity:'rare',      emoji:'🔥', desc:'Smolders quietly. Do not bring bread.' },
   { id:'glacial-hawk',     name:'Glacial Duck',      rarity:'rare',      emoji:'🧊', desc:'Its pond froze over. It adapted.' },
@@ -8453,6 +8452,8 @@ const ALL_SKINS = [
   { id:'obsidian-phoenix', name:'Phoenix Duck',      rarity:'legendary', emoji:'🐦‍🔥', desc:'Migrates once per lifetime. Then begins again.' },
   { id:'gravity-bull',     name:'Gravity Duck',      rarity:'legendary', emoji:'🏋️', desc:'The plates orbit it out of respect.' },
   { id:'nebula-fox',       name:'Nebula Duck',       rarity:'legendary', emoji:'✨', desc:'A pond-shaped window into deep space.' },
+  // SECRET — hidden everywhere until its code is typed in on the Ducks page
+  { id:'bunnyjeff',        name:'BunnyJeff',         rarity:'legendary', emoji:'🐰', secret:true, desc:'Not a duck. Rolled up in a gold chain, and he knows a guy who sells eggs cheap. You weren’t supposed to find him.' },
   // DIVINE — beyond legendary
   { id:'golden-duck',      name:'Angel Duck',        rarity:'divine',    emoji:'🦆', desc:'The First Duck. All others are echoes of it.' },
   { id:'golden-champ',     name:'King Duck',         rarity:'divine',    emoji:'👑', desc:'Undefeated. Undisputed. Under a very heavy crown.' },
@@ -8464,7 +8465,7 @@ const ALL_SKINS_MAP = Object.fromEntries(ALL_SKINS.map(s => [s.id, s]));
 //   1. A workout XP bonus set by its rarity (PET_XP_BONUS)
 //   2. One specialty, whose size also climbs with rarity (PET_SPEC_MULT)
 //  Only the *equipped* duck counts.
-//  effect.type: day (needs day) | flap | ad | idle | frag
+//  effect.type: day (needs day) | flap | ad | idle | frag | shop (share off egg prices)
 // ══════════════════════════════════════════
 const PET_XP_BONUS  = { common:0.10, rare:0.25, epic:0.60, legendary:1.20, divine:2.50 };
 const PET_SPEC_MULT = {
@@ -8473,10 +8474,10 @@ const PET_SPEC_MULT = {
   frag: { common:1.5, rare:2,   epic:2.5,  legendary:3, divine:5 },
   idle: { common:1.3, rare:1.5, epic:1.75, legendary:2, divine:3 },  // base idle XP already climbs with rarity
   day:  { common:2,   rare:2,   epic:2,    legendary:2, divine:2 },  // doubles the workout bonus on that day
+  shop: { common:.05, rare:.1,  epic:.15, legendary:.2, divine:.25 },  // 20% off for a Legendary, 40% at Prestige 5
 };
 const PET_TRAITS = {
   // COMMON
-  'bunnyjeff':        { name:'Ride-or-Die',       effect:{ type:'frag' } },
   'iron-rhino':       { name:'Accidental Gains',  effect:{ type:'idle' } },
   'spark-rabbit':     { name:'Static Charge',     effect:{ type:'flap' } },
   'chalk-panda':      { name:'Chalk Up',          effect:{ type:'day', day:'legs' } },
@@ -8495,6 +8496,7 @@ const PET_TRAITS = {
   'obsidian-phoenix': { name:'Ashes to Gold',     effect:{ type:'ad' } },
   'gravity-bull':     { name:'Gravity Well',      effect:{ type:'day', day:'power' } },
   'nebula-fox':       { name:'Stardust',          effect:{ type:'frag' } },
+  'bunnyjeff':        { name:'Easter Discount',   effect:{ type:'shop' } },   // secret
   // DIVINE
   'golden-duck':      { name:'The Midas Duck',    effect:{ type:'ad' } },
   'golden-champ':     { name:'Champion Purse',    effect:{ type:'flap' } },
@@ -8543,10 +8545,10 @@ function duckTrait(id, level){
   const rarity = (ALL_SKINS_MAP[id] || {}).rarity || 'common';
   const grow = 1 + PRESTIGE_STEP * (level - 1), base = PET_SPEC_MULT[t.effect.type][rarity];
   return { name:t.name, xpBonus:PET_XP_BONUS[rarity] * grow,
-    effect:{ ...t.effect, mult: t.effect.type === 'day' ? base : 1 + (base - 1) * grow } };
+    effect:{ ...t.effect, mult: t.effect.type === 'day' ? base : t.effect.type === 'shop' ? base * grow : 1 + (base - 1) * grow } };
 }
 const _num = n => String(+n.toFixed(2));
-const PERK_ICON = { day:'💪', flap:'🎮', ad:'📺', idle:'🌙', frag:'🧩' };
+const PERK_ICON = { day:'💪', flap:'🎮', ad:'📺', idle:'🌙', frag:'🧩', shop:'🥚' };
 
 function getPetTrait(p){ return p ? duckTrait(p.equippedSkin, getPrestige(p.equippedSkin, p)) : null; }
 function perkIcon(trait){ return trait ? (PERK_ICON[trait.effect.type] || '✦') : '✦'; }
@@ -8560,6 +8562,17 @@ function petFlapMult(p){ const t=getPetTrait(p); return (t && t.effect.type==='f
 function petAdMult(p){   const t=getPetTrait(p); return (t && t.effect.type==='ad')   ? t.effect.mult : 1; }
 function petIdleMult(p){ const t=getPetTrait(p); return (t && t.effect.type==='idle') ? t.effect.mult : 1; }
 function petFragMult(p){ const t=getPetTrait(p); return (t && t.effect.type==='frag') ? t.effect.mult : 1; }
+// What an egg costs right now, after the equipped duck's discount.
+function eggCost(type, p){ const t = getPetTrait(p); return Math.round(CASE_COSTS[type] * (1 - (t && t.effect.type === 'shop' ? t.effect.mult : 0))); }
+function refreshEggPrices(p){
+  document.querySelectorAll('.shop-price[data-price]').forEach(el => {
+    const full = CASE_COSTS[el.dataset.price], now = eggCost(el.dataset.price, p);
+    el.innerHTML = `<span class="coin-icon"></span> ${now.toLocaleString()}${now < full ? ` <s>${full.toLocaleString()}</s>` : ''}`;
+  });
+  const note = document.getElementById('shopDeal'), t = getPetTrait(p), on = !!t && t.effect.type === 'shop';
+  note.style.display = on ? '' : 'none';
+  if(on) note.textContent = `${getPetName(p.equippedSkin, p)} gets you ${perkSpec(t).value} every egg`;
+}
 function perkXpTag(trait){ return `+${_num(trait.xpBonus*100)}% XP`; }
 // Specialty as { label, value }, e.g. { 'Ad gold', '3×' } or { 'Leg days', '+20% XP' }.
 function perkSpec(trait){
@@ -8568,9 +8581,11 @@ function perkSpec(trait){
     const day = { legs:'Leg', push:'Push', pull:'Pull', power:'Power' }[trait.effect.day];
     return { label:`${day} days`, value:`+${_num(trait.xpBonus*m*100)}% XP` };
   }
+  if(trait.effect.type === 'shop') return { label:'Eggs', value:`${_num(m*100)}% off` };
   return { label:{ flap:'Flap coins', ad:'Ad gold', idle:'Idle XP', frag:'Fragments' }[trait.effect.type], value:`${_num(m)}×` };
 }
 function refreshPetPerkChip(p){
+  refreshEggPrices(p);
   const chip = document.getElementById('petPerkChip');
   if(!chip) return;
   const trait = getPetTrait(p), specChip = document.getElementById('petSpecChip');
@@ -17374,6 +17389,9 @@ body{
 .pet-bio-hero.divine .pet-bio-perk{background:rgba(74,29,68,.86)!important;color:#fff;}
 .pet-bio-hero.divine .pet-bio-equip-btn:disabled,.pet-bio-hero.divine .pet-bio-equip-btn.equipped{background:rgba(74,29,68,.3)!important;color:var(--dv-ink)!important;opacity:1;}
 @media(prefers-reduced-motion:reduce){.skin-card.divine-skin .skin-emoji::before,.pet-bio-art::before,.hx-res.divine.out::before{animation:none!important;}}
+/* egg discount */
+.shop-price s{margin-left:5px;font-weight:600;font-size:.88em;color:var(--muted);}
+.shop-deal{margin:-4px 0 12px;font-size:14px;font-weight:600;color:#ffc23d;}
 /* secret codes */
 .code-link{display:block;margin:22px auto 6px;padding:12px 18px;min-height:44px;background:none;border:0;color:var(--muted);font:600 14px Inter,sans-serif;cursor:pointer;}
 .code-link:hover{color:var(--text);}
