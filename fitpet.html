@@ -2663,7 +2663,8 @@ tr.prev-applied td{animation:prev-flash .5s ease;}
 <!-- PET BIO MODAL -->
 <div class="pet-bio-overlay hidden" id="petBioOverlay" onclick="closePetBio(event)">
   <div class="pet-bio-modal" onclick="event.stopPropagation()">
-    <button class="pet-bio-close" onclick="closePetBio()">✕</button>
+    <canvas id="bioFx" aria-hidden="true"></canvas>
+    <button class="pet-bio-close" aria-label="Close" onclick="closePetBio()">✕</button>
 
     <!-- HERO HEADER -->
     <div class="pet-bio-hero" id="petBioLeft">
@@ -2680,14 +2681,10 @@ tr.prev-applied td{animation:prev-flash .5s ease;}
           <button class="pet-bio-equip-btn" id="petBioEquipBtn" onclick="petBioEquip()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:6px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>Equip</button>
         </div>
         <div id="petBioFragWrap" style="display:none;">
-          <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:11px;font-family:'Inter',sans-serif;color:#9ca3af;letter-spacing:.5px;">
-            <span>FRAGMENTS</span><span id="petBioFragCount">0 / 50</span>
-          </div>
-          <div style="background:rgba(0,0,0,.35);border-radius:999px;height:9px;overflow:hidden;border:1px solid var(--border);">
-            <div id="petBioFragBar" style="height:100%;width:0%;border-radius:999px;transition:width .4s ease;"></div>
-          </div>
-          <div id="petBioForgeWrap" style="margin-top:12px;"></div>
-          <div id="petBioFragHint" style="margin-top:8px;font-size:11px;color:var(--muted);text-align:center;font-family:'Inter',sans-serif;">Earn fragments by hatching eggs</div>
+          <div class="frag-top"><span id="petBioFragCount"></span><span class="own" id="petBioOwn"></span></div>
+          <div class="frag-track" id="petBioTrack"><i class="next" id="petBioFragNext"></i><i id="petBioFragBar"></i></div>
+          <div id="petBioForgeWrap"></div>
+          <div class="pr-hint" id="petBioFragHint"></div>
         </div>
       </div>
     </div>
@@ -5497,6 +5494,46 @@ function openSheet(id) {
   if (id === 'goldModal' && typeof updateGoldClaimUI === 'function') updateGoldClaimUI();
   el.classList.remove('hidden');
 }
+// While a popup covers the screen, the page behind it can't scroll. Works for every popup, with nothing to
+// switch on: anything fixed that fills the screen counts. Swipes only move a scrolling area inside the popup.
+(() => {
+  // the popup `el` sits in (null if none), and the scrolling areas between them
+  const find = el => {
+    const inner = [];
+    for (let n = el; n && n !== document.body && n.nodeType === 1; n = n.parentElement) {
+      const c = getComputedStyle(n);
+      if (/auto|scroll/.test(c.overflowY + c.overflowX)) inner.push(n);
+      if (c.position === 'fixed' && n.offsetWidth >= innerWidth * .95 && n.offsetHeight >= innerHeight * .9) return { inner };
+    }
+    return null;
+  };
+  // a touch outside the popup (say, on the tab bar) still must not move the page
+  const popup = el => find(el) || (find(document.elementFromPoint(innerWidth / 2, innerHeight / 2)) && { inner: [] });
+  // can any of them still move this way? dx, dy = how far the content would scroll
+  const canMove = (inner, dx, dy) => inner.some(n => {
+    const c = getComputedStyle(n), y = Math.abs(dy) >= Math.abs(dx), d = y ? dy : dx;
+    if (!/auto|scroll/.test(y ? c.overflowY : c.overflowX)) return false;
+    const at = y ? n.scrollTop : n.scrollLeft, max = y ? n.scrollHeight - n.clientHeight : n.scrollWidth - n.clientWidth;
+    return max > 1 && (d > 0 ? at < max - 1 : at > 0);
+  });
+  let on = null, x = 0, y = 0;
+  document.addEventListener('touchstart', e => {
+    if (e.touches.length > 1) return;
+    on = popup(e.target); x = e.touches[0].clientX; y = e.touches[0].clientY;
+    if (on) on.inner.forEach(n => { n.style.overscrollBehavior = 'contain'; });
+  }, { passive: true, capture: true });
+  document.addEventListener('touchmove', e => {
+    if (!on || !e.cancelable || e.touches.length > 1 || e.target.type === 'range') return;
+    const t = e.touches[0];
+    if (!canMove(on.inner, x - t.clientX, y - t.clientY)) e.preventDefault();
+  }, { passive: false, capture: true });
+  addEventListener('wheel', e => {
+    if (e.ctrlKey) return;
+    const p = popup(e.target);
+    if (p && !canMove(p.inner, e.deltaX, e.deltaY)) e.preventDefault();
+  }, { passive: false, capture: true });
+})();
+
 function closeSheet(e, id) {
   if (e && e.target && e.target.id && e.target.id !== id) return;
   document.getElementById(id)?.classList.add('hidden');
@@ -8790,6 +8827,46 @@ function forgeSkin(skinId) {
   renderFragmentWorkshop();
 }
 
+const RARITY_GEM = { common:'#b9c79c', rare:'#4cc3ff', epic:'#b877ff', legendary:'#ffc23d', divine:'#ff9fd2' };
+const gemSvg = r => `<svg class="gem" viewBox="0 0 24 24" aria-hidden="true"><path fill="${RARITY_GEM[r]}" d="M12 1l8.5 8.5L12 23 3.5 9.5z"/><path fill="#fff" opacity=".5" d="M12 1l3.6 8.5H3.5z"/><path fill="${r === 'divine' ? '#7cc8f7' : '#000'}" opacity="${r === 'divine' ? '.9' : '.22'}" d="M15.6 9.5h4.9L12 23z"/></svg>`;
+// Add shards from a duck's own page: `n` of them, never more than it needs or you have.
+function addShards(id, n) {
+  const p = getP(), skin = ALL_SKINS_MAP[id]; if (!p || !skin || ownsDuck(id, p)) return;
+  const have = (p.fragments || {})[id] || 0, own = (p.shards || {})[skin.rarity] || 0, cost = FRAGMENT_COSTS[skin.rarity];
+  n = Math.min(n, own, cost - have);
+  if (!(n > 0)) return;
+  p.shards[skin.rarity] = own - n;
+  p.fragments = { ...p.fragments, [id]: have + n };
+  const won = checkFragmentUnlocks(p).some(s => s.id === id), calm = _hxCalm.matches;
+  saveP(p);
+  const buzz = v => { try { navigator.vibrate?.(v); } catch (e) {} };
+  let snd = null; try { snd = getVolume() > 0 ? hatchSounds(getAudioCtx(), getVolume()) : null; } catch (e) {}
+  // shards fly from the button into the duck
+  const from = document.querySelector('#petBioForgeWrap .go').getBoundingClientRect(), to = document.getElementById('petBioArt').getBoundingClientRect(), count = calm ? 0 : Math.min(n, 12);
+  for (let i = 0; i < count; i++) {
+    const g = document.createElement('div'); g.className = 'gem-fly'; g.innerHTML = gemSvg(skin.rarity);
+    g.style.left = from.left + from.width / 2 - 11 + 'px'; g.style.top = from.top + 10 + 'px'; document.body.appendChild(g);
+    const dx = to.left + to.width / 2 - from.left - from.width / 2 + (Math.random() - .5) * to.width * .5, dy = to.top + to.height * (1 - (have + n * (i + 1) / count) / cost * .85) - from.top - 10, side = (Math.random() - .5) * 170;
+    g.animate([{ transform:'scale(.4)', opacity:0 }, { transform:`translate(${dx * .4 + side}px,${dy * .45}px) scale(1.3) rotate(${side}deg)`, opacity:1, offset:.45 }, { transform:`translate(${dx}px,${dy}px) scale(.5)`, opacity:.9 }],
+      { duration:520, delay:i * 38, easing:'cubic-bezier(.4,0,.6,1)', fill:'both' }).finished.then(() => g.remove(), () => g.remove());
+  }
+  const land = calm ? 0 : 380;
+  if (!won) { snd?.pop(Math.min(6, Math.floor(have / cost * 6))); buzz(12); setTimeout(() => { if (_petBioId === id && !ownsDuck(id, getP())) _openPetBioInner(id); }, land); renderSkins(); renderShardExchange(); return; }
+  // last one: fill up completely, then the reveal
+  document.getElementById('petBioForgeWrap').style.pointerEvents = 'none';
+  snd?.riser(.9);
+  setTimeout(() => { const l = document.querySelector('#petBioArt .bio-lit'); if (l && _petBioId === id) { l.style.clipPath = 'inset(0% 0 0 0)'; document.getElementById('petBioFragBar').style.width = '100%'; document.getElementById('petBioFragCount').innerHTML = `<b>${cost}</b> of ${cost} fragments`; document.querySelector('#petBioOwn b').textContent = own - n; } }, land);
+  setTimeout(() => {
+    document.getElementById('petBioForgeWrap').style.pointerEvents = '';
+    renderSkins(); renderShardExchange();
+    if (_petBioId !== id) return showToast(skin.name + ' unlocked!');
+    _openPetBioInner(id);
+    playRevealSound(skin.rarity); buzz([20, 30, 60]);
+    document.querySelector('#petBioArt img')?.animate([{ transform:'scale(.8,1.15)' }, { transform:'scale(1.22,.9)', offset:.3 }, { transform:'scale(.95,1.06)', offset:.6 }, { transform:'none' }], { duration:650, easing:'ease-out' });
+    hxFx.use('bioFx', 'petBioArt'); hxFx.ring(RARITY_GEM[skin.rarity]); hxFx.sparks(26, RARITY_GEM[skin.rarity]); hxFx.confetti(60, RARITY_GEM[skin.rarity]);
+  }, calm ? 0 : 1050);
+}
+
 // Spend 1 rarity shard → add 1 fragment to a specific locked pet
 function spendShard(rarity, skinId) {
   const p = getP();
@@ -9003,7 +9080,7 @@ const ELEMENT_MOVE_ICONS = {
 };
 
 function openPetBio(id) {
-  try { _openPetBioInner(id); } catch(e) { showToast('⚠ Duck profile error: ' + e.message); console.error(e); }
+  try { _openPetBioInner(id); document.querySelector('.pet-bio-modal').scrollTop = 0; } catch(e) { showToast('⚠ Duck profile error: ' + e.message); console.error(e); }
 }
 function _openPetBioInner(id) {
   _petBioId = id;
@@ -9019,38 +9096,28 @@ function _openPetBioInner(id) {
   const isEquipped = p?.equippedSkin === id;
   const have = (p?.fragments || {})[id] || 0;
   const cost = FRAGMENT_COSTS[skin.rarity] || 50;
-  const pct = Math.min(100, Math.round((have / cost) * 100));
   const ready = isLocked && have >= cost;
-  const isTeased = isLocked && have > 0;
 
-  // Locked pets use greyscale palette
-  const col = isLocked
-    ? { fg:'#6b7280', bg:'rgba(107,114,128,.08)', grad:'linear-gradient(160deg,rgba(107,114,128,.12) 0%,#0d0d14 60%)' }
-    : (RARITY_BIO_COLORS[skin.rarity] || RARITY_BIO_COLORS.common);
+  const col = RARITY_BIO_COLORS[skin.rarity] || RARITY_BIO_COLORS.common;
 
   // Left panel background
   document.getElementById('petBioLeft').classList.toggle('divine', !isLocked && skin.rarity === 'divine');
-  document.getElementById('petBioLeft').style.background = isLocked ? 'var(--bg3)' : `var(--r-${skin.rarity})`;
+  document.getElementById('petBioLeft').style.background = `var(--r-${skin.rarity})`;
 
-  // Art — greyscale + dimmed for locked
-  const artEl = document.getElementById('petBioArt');
-  artEl.innerHTML = petImgHtml(id, skin.emoji, '');
-  artEl.style.filter = isLocked
-    ? (isTeased
-        ? 'grayscale(0.7) brightness(0.65) drop-shadow(0 0 16px rgba(163,230,53,.18))'
-        : 'grayscale(1) brightness(0.35) drop-shadow(0 0 12px rgba(0,0,0,.8))')
-    : 'none';
-
-  // Lock badge overlay on art
-  artEl.style.position = 'relative';
-  const existingLock = artEl.querySelector('.bio-lock-badge');
-  if (existingLock) existingLock.remove();
-  if (isLocked) {
-    const lockBadge = document.createElement('div');
-    lockBadge.className = 'bio-lock-badge';
-    lockBadge.textContent = '🔒';
-    artEl.appendChild(lockBadge);
+  // Art. A locked duck is a dark shape that fills with colour from the feet up as you add fragments.
+  // The real picture only ever changes its clip, never a filter (iPhones can get stuck on filter changes).
+  const hero = document.getElementById('petBioLeft'), artEl = document.getElementById('petBioArt'), artKey = id + isLocked + (p?.username || '');
+  hero.classList.toggle('locked', isLocked); hero.dataset.r = skin.rarity; hero.style.setProperty('--k', RARITY_GEM[skin.rarity]);
+  document.querySelector('#petBioOverlay .pet-bio-right').style.display = isLocked ? 'none' : '';
+  if (artEl.dataset.key !== artKey) {
+    artEl.dataset.key = artKey;
+    document.querySelector('.pet-bio-modal').scrollTop = 0;
+    const pic = petImgHtml(id, skin.emoji, '');
+    artEl.innerHTML = isLocked ? `<div class="bio-dark">${pic}</div><div class="bio-lit">${pic}</div>` : pic;
+    if (isLocked) { artEl.querySelector('.bio-lit').style.clipPath = 'inset(100% 0 0 0)'; document.getElementById('petBioFragBar').style.width = '0%'; void artEl.offsetWidth; }
   }
+  const lit = artEl.querySelector('.bio-lit'), full = have / cost * 100;
+  if (lit) lit.style.clipPath = `inset(${100 - full}% 0 0 0)`;
 
   // Rarity strip
   document.getElementById('petBioRarityStrip').textContent = isLocked ? '🔒 LOCKED' : skin.rarity.toUpperCase();
@@ -9067,14 +9134,9 @@ function _openPetBioInner(id) {
       : '';
     nameEl.innerHTML = `${prestigeBadge(getPrestige(id, p))}${escPetName(displayName)} <button class="bio-rename-btn" onclick="renamePet('${id}')" aria-label="Rename duck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>${speciesSub}`;
   }
-  nameEl.style.color = isLocked ? 'var(--muted)' : 'var(--text)';
+  nameEl.style.color = 'var(--text)';
 
-  // Desc — show blurred if teased
-  document.getElementById('petBioDesc').textContent = isLocked
-    ? (isTeased ? skin.desc || '' : 'Collect fragments to reveal this duck\'s profile.')
-    : (skin.desc || '');
-  if (isTeased) document.getElementById('petBioDesc').classList.add('bio-locked-blur');
-  else document.getElementById('petBioDesc').classList.remove('bio-locked-blur');
+  document.getElementById('petBioDesc').textContent = isLocked ? '' : (skin.desc || '');
 
   // Perk — every duck has a unique passive bonus. Shown even when locked, to tease what you'd gain.
   const perkEl = document.getElementById('petBioPerk');
@@ -9104,19 +9166,20 @@ function _openPetBioInner(id) {
   if (isLocked) {
     equipWrap.style.display = 'none';
     fragWrap.style.display  = '';
-    document.getElementById('petBioFragCount').textContent = `${have} / ${cost}`;
-    const bar = document.getElementById('petBioFragBar');
-    bar.style.width = pct + '%';
-    bar.style.background = ready ? 'var(--accent)' : (RARITY_GRAD[skin.rarity] || '#6b7280');
-    const forgeWrap = document.getElementById('petBioForgeWrap');
-    const fragHint  = document.getElementById('petBioFragHint');
-    if (ready) {
-      forgeWrap.innerHTML = `<button style="width:100%;padding:10px;background:var(--accent);color:#000;border:none;border-radius:10px;font-family:'Inter',sans-serif;font-weight:800;font-size:13px;cursor:pointer;" onclick="forgeSkin('${id}');closePetBio();">◆ Forge &amp; Unlock</button>`;
-      fragHint.style.display = 'none';
-    } else {
-      forgeWrap.innerHTML = '';
-      fragHint.style.display = '';
-    }
+    const own = (p?.shards || {})[skin.rarity] || 0, need = cost - have, all = Math.min(own, need), gem = gemSvg(skin.rarity);
+    const track = document.getElementById('petBioTrack');
+    track.classList.toggle('seg', cost <= 25); track.style.setProperty('--n', cost);
+    document.getElementById('petBioFragCount').innerHTML = `<b>${have}</b> of ${cost} fragments`;
+    document.getElementById('petBioOwn').innerHTML = `${gem}<b>${own}</b> ${own === 1 ? 'shard' : 'shards'}`;
+    document.getElementById('petBioFragBar').style.width = full + '%';
+    document.getElementById('petBioFragNext').style.width = (have + all) / cost * 100 + '%';
+    document.getElementById('petBioForgeWrap').innerHTML = ready
+      ? `<div class="add-sh"><button class="sh-btn go" onclick="forgeSkin('${id}');_openPetBioInner('${id}')">Unlock</button></div>`
+      : own ? `<div class="add-sh">${need > 1 && own > 1 ? `<button class="sh-btn" onclick="addShards('${id}',1)" aria-label="Add 1 shard">Add ${gem}1</button>` : ''}
+        <button class="sh-btn go" onclick="addShards('${id}',${all})" aria-label="${own >= need ? 'Unlock' : 'Add'} for ${all} shards">${own >= need ? 'Unlock' : own > 1 ? 'Add all' : 'Add'} ${gem}${all}</button></div>`
+      : `<div class="add-sh"><button class="sh-btn" onclick="closePetBio();showPage('cases')">Hatch eggs</button></div>`;
+    const hint = document.getElementById('petBioFragHint');
+    hint.style.display = own ? 'none' : ''; hint.textContent = `Eggs give fragments. Any ${skin.rarity} duck you already own gives shards.`;
   } else {
     equipWrap.style.display = '';
     fragWrap.style.display  = 'none';
@@ -9129,7 +9192,7 @@ function _openPetBioInner(id) {
   // XP output — blurred for locked (but revealed once you have ≥1 fragment)
   const tapXp = RARITY_TAP_XP[skin.rarity] || 10;
   // "teased": locked but has ≥1 shard → show stats blurred. No shards → hide entirely.
-  const blurCls = isLocked ? (isTeased ? 'bio-locked-blur' : 'bio-locked-blur bio-fully-hidden') : '';
+  const blurCls = '';
   document.getElementById('petBioXpGrid').innerHTML = `
     <div class="pet-bio-xp-tile ${blurCls}">
       <div class="pet-bio-xp-tile-val" style="color:${col.fg};">${tapXp}</div>
@@ -17389,6 +17452,44 @@ body{
 .pet-bio-hero.divine .pet-bio-perk{background:rgba(74,29,68,.86)!important;color:#fff;}
 .pet-bio-hero.divine .pet-bio-equip-btn:disabled,.pet-bio-hero.divine .pet-bio-equip-btn.equipped{background:rgba(74,29,68,.3)!important;color:var(--dv-ink)!important;opacity:1;}
 @media(prefers-reduced-motion:reduce){.skin-card.divine-skin .skin-emoji::before,.pet-bio-art::before,.hx-res.divine.out::before{animation:none!important;}}
+/* locked duck page */
+#bioFx{position:absolute;inset:0;width:100%;height:100%;z-index:4;pointer-events:none;}
+.pet-bio-hero.locked{border-radius:24px;padding-bottom:24px;}
+.pet-bio-hero.locked[data-r=divine]{box-shadow:inset 0 0 0 3px var(--dv-gold);}
+.pet-bio-hero.locked .pet-bio-art{width:210px;height:210px;margin:4px 0 14px;display:block;}
+.pet-bio-hero.locked .pet-bio-art::after{content:'';position:absolute;z-index:-1;inset:-14%;background:radial-gradient(circle,color-mix(in srgb,var(--k) 34%,transparent),transparent 66%);}
+.bio-dark,.bio-lit{position:absolute;inset:0;}
+.pet-bio-hero.locked .pet-bio-art img{width:100%;height:100%;}
+.pet-bio-hero.locked .bio-dark img{filter:brightness(0);opacity:.5;}
+.bio-lit{transition:clip-path .75s cubic-bezier(.3,.9,.3,1);}
+.pet-bio-hero.locked .pet-bio-tag{color:var(--k)!important;}
+.pet-bio-hero.locked .pet-bio-desc{display:none;}
+.pet-bio-hero.locked .pet-bio-perk{opacity:1;filter:none;}
+.frag-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:15px;color:rgba(255,255,255,.75);}
+.frag-top b{color:#fff;font-weight:700;font-variant-numeric:tabular-nums;}
+.frag-top #petBioFragCount b{font-family:var(--display);font-size:24px;font-weight:800;}
+.frag-top .own{display:flex;align-items:center;gap:5px;}
+.gem{width:18px;height:18px;flex:none;display:block;}
+.frag-track{position:relative;height:18px;border-radius:99px;overflow:hidden;background:rgba(0,0,0,.38);margin-bottom:16px;}
+.frag-track i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--k);transition:width .75s cubic-bezier(.3,.9,.3,1);}
+.frag-track i.next{opacity:.3;}
+.frag-track.seg i{border-radius:0;}
+.frag-track.seg::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(100%/var(--n) - 2px),var(--stage-cut,rgba(20,24,18,.85)) calc(100%/var(--n) - 2px) calc(100%/var(--n)));}
+.add-sh{display:flex;gap:10px;}
+.sh-btn{flex:1;min-height:54px;display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:16px;background:rgba(0,0,0,.32);color:#fff;font:700 17px Inter,sans-serif;cursor:pointer;transition:transform .12s;}
+.sh-btn.go{flex:2;background:var(--accent);color:#0c0d0f;}
+.sh-btn.go .gem{filter:drop-shadow(0 0 1px rgba(0,0,0,.65));}
+.sh-btn:active{transform:scale(.96);}
+.pet-bio-hero.locked .pr-hint{color:rgba(255,255,255,.72);margin-top:12px;}
+.gem-fly{position:fixed;z-index:1200;width:22px;height:22px;pointer-events:none;}.gem-fly .gem{width:22px;height:22px;}
+@media(max-height:620px){.pet-bio-hero.locked .pet-bio-art{width:126px;height:126px;margin-bottom:8px;}}
+@media(max-width:350px){.frag-top{font-size:13px;}.frag-top #petBioFragCount b{font-size:20px;}}
+.frag-top span{white-space:nowrap;}
+/* the whole duck page scrolls as one, with the close button staying put */
+.pet-bio-modal{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;}
+.pet-bio-right{flex:none;overflow:visible;}
+.pet-bio-close{position:sticky;top:14px;right:auto;flex:none;align-self:flex-end;margin:14px 14px -50px 0;z-index:5;background:rgba(20,22,18,.8);}
+@media(prefers-reduced-motion:reduce){.bio-lit,.frag-track i{transition:none;}}
 /* egg discount */
 .shop-price s{margin-left:5px;font-weight:600;font-size:.88em;color:var(--muted);}
 .shop-deal{margin:-4px 0 12px;font-size:14px;font-weight:600;color:#ffc23d;}
