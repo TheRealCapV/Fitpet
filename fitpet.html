@@ -3766,7 +3766,7 @@ function loginAs(username) {
   startGoldClaimTicker();
   // Restore any in-progress workout from before force quit
   setTimeout(() => {
-    if (restoreWorkoutSession()) {
+    if (currentUser === username && !workoutStartTime && restoreWorkoutSession()) {
       showPage('log');
       showToast('↩ Workout restored — tap Finish when done');
     }
@@ -3774,7 +3774,13 @@ function loginAs(username) {
 }
 
 function authLogout() {
-  if (!confirm('Switch profile? This will log you out.')) return;
+  if (!confirm(workoutStartTime ? 'Switch profile? Your workout will be here when you come back.' : 'Switch profile? This will log you out.')) return;
+  // Nothing of this profile may follow into the next one: its workout, timers, exercises or open page.
+  saveWorkoutSession(); stopWorkout(); markAway(); _autoTick = _autoXpAccum = 0;
+  _sessionExerciseOrder = []; _lastDoneSet = null; rtActiveExId = rtActiveSetIdx = null; activeTemplate = 'push'; _templatePicked = false;
+  for (const id in getP()?.customExercises || {}) if (_BASE_EX[id]) ALL_EXERCISES[id] = _BASE_EX[id]; else delete ALL_EXERCISES[id];
+  _exNameIndex = null;
+  showPage('home');
   currentUser = null;
   document.getElementById('authScreen').classList.remove('hidden');
   authShowSelect();
@@ -3805,9 +3811,9 @@ function deleteProfile() {
   const store = loadStore(), gone = currentUser;
   store.profiles = store.profiles.filter(p => p.username !== gone);
   if (!saveStore(store)) return;      // still there, and saveStore has said why
+  endWorkoutSession();
+  const away = _awayAll(); delete away[gone]; _awayPut(away);
   currentUser = null;                 // nothing may save the old profile again
-  if (workoutStartTime) endWorkoutSession();
-  clearWorkoutSession();
   location.reload();                  // clean slate: the profile list, or a new egg if that was the last one
 }
 
@@ -4101,6 +4107,8 @@ const ALL_EXERCISES = {
   landmine_twist:  { id:'landmine_twist',  name:'Landmine Twist',              icon:'🌀', muscle:'Core' },
   toes_to_bar:     { id:'toes_to_bar',     name:'Toes-to-Bar',                 icon:'◈', muscle:'Core' },
 };
+
+const _BASE_EX = { ...ALL_EXERCISES };   // the built-in ones, before any profile adds its own
 
 // Per-template exercise lists
 const WORKOUT_TEMPLATES = {
@@ -4695,6 +4703,11 @@ function cancelWorkout() {
 }
 
 function endWorkoutSession() {
+  clearWorkoutSession();
+  stopWorkout();
+}
+// Clears the workout off the screen and stops its clocks. What is saved stays saved.
+function stopWorkout() {
   clearInterval(workoutTimerInterval);
   workoutTimerInterval = null;
   clearInterval(workoutAutosaveInterval);
@@ -4706,7 +4719,6 @@ function endWorkoutSession() {
   _openEx = null; _openSlot = null;
   _undoFinishData = null;
   _resetSessionPRs();
-  clearWorkoutSession();
   document.getElementById('logActiveWorkout').style.display = 'none';
   document.getElementById('logPreWorkout').style.display = '';
   document.getElementById('workoutElapsed').textContent = '00:00';
@@ -4715,9 +4727,19 @@ function endWorkoutSession() {
 
 // ── Workout session persistence ──
 const WS_KEY = 'fitpet_active_workout';
+const WS_MAX_AGE = 12 * 3600000;
+// One saved workout per profile: { by: { username: session } }. Older saves held a single session with no
+// owner; that comes back under '' and goes to the first profile that already existed when it started.
+function _wsAll() {
+  try { const d = JSON.parse(localStorage.getItem(WS_KEY)); return d?.by || (d?.startTime ? { '': d } : {}); } catch (e) { return {}; }
+}
+function _wsPut(all) {
+  for (const k in all) if (!(Date.now() - all[k]?.startTime < WS_MAX_AGE)) delete all[k];
+  try { Object.keys(all).length ? localStorage.setItem(WS_KEY, JSON.stringify({ v: 3, by: all })) : localStorage.removeItem(WS_KEY); } catch (e) {}
+}
 
 function saveWorkoutSession() {
-  if (!workoutStartTime || _undoFinishData) return;   // already finished: don't bring it back on reload
+  if (!currentUser || !workoutStartTime || _undoFinishData) return;   // already finished: don't bring it back on reload
   try {
     const data = {
       startTime: workoutStartTime,
@@ -4728,22 +4750,23 @@ function saveWorkoutSession() {
       lastDone: _lastDoneSet,
       v: 2
     };
-    localStorage.setItem(WS_KEY, JSON.stringify(data));
+    _wsPut({ ..._wsAll(), [currentUser]: data });
   } catch(e) {}
 }
 
 function clearWorkoutSession() {
-  try { localStorage.removeItem(WS_KEY); } catch(e) {}
+  const all = _wsAll(); delete all[currentUser]; _wsPut(all);
 }
 
 function restoreWorkoutSession() {
   try {
-    const raw = localStorage.getItem(WS_KEY);
-    if (!raw) return false;
-    const data = JSON.parse(raw);
+    const all = _wsAll(), old = all[''];
+    if (old && !all[currentUser] && (getP()?.createdAt || 0) <= old.startTime) { all[currentUser] = old; delete all['']; _wsPut(all); }
+    const data = all[currentUser];
+    if (!data) return false;
     if (!data?.startTime || !data?.exerciseOrder?.length) { clearWorkoutSession(); return false; }
     // Only restore if within 12 hours
-    if (Date.now() - data.startTime > 12 * 3600000) { clearWorkoutSession(); return false; }
+    if (Date.now() - data.startTime > WS_MAX_AGE) { clearWorkoutSession(); return false; }
 
     workoutStartTime = data.startTime;
     updateHomeCta();
@@ -10464,13 +10487,13 @@ function passiveXpPaused(p) { return Date.now() > _passiveXpCutoff(p); }
 
 // Called when app comes back to foreground — catches up missed ticks
 function applyCatchupXP() {
-  const raw = localStorage.getItem(AUTO_XP_LS_KEY);
-  if (!raw) return;
-  localStorage.removeItem(AUTO_XP_LS_KEY);
-  const bgAt = parseInt(raw, 10);
-  if (!bgAt || isNaN(bgAt)) return;
   const p = getP();
   if (!p) return;
+  const all = _awayAll(), old = +all[''] || 0, own = +all[currentUser] || (old >= (p.createdAt || 0) ? old : 0);
+  if (!own) return;
+  if (!all[currentUser]) delete all[''];
+  delete all[currentUser]; _awayPut(all);
+  const bgAt = Math.max(own, p.createdAt || 0);   // a profile can't have been away before it existed
   // Only credit the slice of time-away that falls inside the 2-week passive-XP
   // window (measured from the last workout). Beyond it, idle XP is paused, so a
   // multi-week absence earns nothing past the cutoff instead of levels for free.
@@ -10513,6 +10536,16 @@ function dismissWelcomeBack() {
   const o = document.getElementById('welcomeBackOverlay');
   if (o) o.classList.remove('show');
 }
+
+// When each profile was last put down: { username: time }. Older saves held one time for the whole phone;
+// that comes back under '' and is used once.
+function _awayAll() {
+  try { const d = JSON.parse(localStorage.getItem(AUTO_XP_LS_KEY)); return typeof d === 'number' ? { '': d } : d || {}; } catch (e) { return {}; }
+}
+function _awayPut(all) {
+  try { Object.keys(all).length ? localStorage.setItem(AUTO_XP_LS_KEY, JSON.stringify(all)) : localStorage.removeItem(AUTO_XP_LS_KEY); } catch (e) {}
+}
+function markAway() { if (currentUser) _awayPut({ ..._awayAll(), [currentUser]: Date.now() }); }
 
 function startAutoClicker() {
   if (_autoTimer) clearInterval(_autoTimer);
@@ -10599,7 +10632,7 @@ function updateAutoMultLabel() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Going to background — stamp the time so we can award missed passive XP on return…
-    localStorage.setItem(AUTO_XP_LS_KEY, String(Date.now()));
+    markAway();
     // …then STOP the per-second passive-XP loop (it writes the whole profile to storage
     // every tick). Idle time is credited via applyCatchupXP() on return instead. This
     // keeps a backgrounded tab quiet so iOS is far less likely to evict it at the gym.
