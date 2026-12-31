@@ -2858,7 +2858,6 @@ tr.prev-applied td{animation:prev-flash .5s ease;}
   <div class="eb" id="eggPage">
     <div class="eb-room">
       <img class="eb-barn" id="ebBarn" alt="">
-      <div class="eg-deal" id="shopDeal" style="display:none;"></div>
       <button class="eb-help" onclick="openSheet('eggsHowToOverlay')" aria-label="How to earn eggs">?</button>
       <button class="eb-nest" id="ebNest" onclick="hatchHere()"><img id="ebNestB" alt=""><span id="ebEggs"></span><img id="ebNestF" alt=""></button>
     </div>
@@ -7571,15 +7570,11 @@ function renderEggPage(p) {
   el('eggFrom').textContent = { basic: 'From workouts', rare: 'From long streaks', legendary: 'From level milestones' }[k];
   el('eggBar').innerHTML = odds.map(r => `<i class="od-${r}" style="flex:${w[r]}"></i>`).join('');
   el('eggKey').innerHTML = odds.map(r => `<span><i class="od-${r}"></i>${cap(r)} ${_num(w[r] / sum * 100)}%</span>`).join('');
-  const price = `<span class="coin-icon"></span>${cost.toLocaleString()}`;
-  const many = _eggQty === 'max' ? n : _eggQty;
-  el('eggAct').innerHTML = (n ? `<button class="eg-btn go" onclick="hatchHere()">${many > 1 ? `Hatch ${left(many).split(' ')[0]} eggs` : 'Hatch egg'}</button>` : '')
-    + `<button class="eg-btn ${n || !can ? 'buy' : 'go'}${can ? '' : ' short'}" onclick="buyEgg('${k}')" aria-label="Buy ${HATCH_NAMES[k]} for ${cost.toLocaleString()} gold">${n ? 'Buy' : 'Buy for'} ${price}</button>`;
+  const full = CASE_COSTS[k], price = `<span class="coin-icon"></span>${cost < full ? `<span class="eg-off"><s>${full.toLocaleString()}</s> ${cost.toLocaleString()}</span>` : cost.toLocaleString()}`;   // a duck's discount: old price crossed out
+  el('eggAct').innerHTML = (n ? `<button class="eg-btn go" onclick="hatchHere()">${_eggQty === 'max' ? 'Hatch all' : _eggQty > 1 ? `Hatch ${_eggQty} eggs` : 'Hatch egg'}</button>` : '')
+    + `<button class="eg-btn ${n || !can ? 'buy' : 'go'}${can ? '' : ' short'}" onclick="buyEgg('${k}')" aria-label="Buy ${HATCH_NAMES[k]} for ${cost.toLocaleString()} gold${cost < full ? ', was ' + full.toLocaleString() : ''}">${n ? 'Buy' : 'Buy for'} ${price}</button>`;
   el('eggAct').classList.toggle('two', !!n);
   el('eggPick').innerHTML = kinds.map(e => `<button class="${e === k ? 'on' : ''}" aria-pressed="${e === k}" onclick="pickEgg('${e}')"><img src="${_petSrc('egg-' + e)}" alt=""><span><b>${HATCH_NAMES[e].replace(' Egg', '')}</b><em${e === k ? ' id="eggOn" aria-live="polite"' : ''}>${left(own(e))}</em></span></button>`).join('');
-  const t = getPetTrait(p), on = !!t && t.effect.type === 'shop', note = el('shopDeal');
-  note.style.display = on ? '' : 'none';
-  if (on) note.textContent = `${getPetName(p.equippedSkin, p)} gets you ${perkSpec(t).value} every egg`;
 }
 function _eggPop(id, cls) { const e = document.getElementById(id); e.classList.remove(cls); void e.offsetWidth; e.classList.add(cls); }
 function pickEgg(k) { if (k === _eggSel) return; _eggSel = k; _eggMine = true; _eggQty = 1; renderEggPage(); }
@@ -17844,7 +17839,6 @@ body:has(#page-cases.active):not(:has(.rest-timer-bar.visible)) main{padding-bot
 .eb-nest>img{position:absolute;left:0;bottom:0;width:100%;pointer-events:none;}
 #ebEggs{position:absolute;inset:0;transition:opacity .2s;}#ebEggs.none{opacity:.38;}#ebEggs.none .hx-egg{animation:none;}
 .eb-help{position:absolute;right:12px;top:10px;z-index:2;width:44px;height:44px;border:0;border-radius:50%;background:rgba(12,8,24,.6);color:#fff;font:650 17px 'Inter',sans-serif;cursor:pointer;}
-.eg-deal{position:absolute;left:16px;right:68px;top:21px;z-index:2;text-align:left;font-size:14px;font-weight:600;color:#ffd36b;}
 .eb-panel{flex:none;padding:14px 16px 16px;}
 .eg-pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
 .eg-pick button{border:2px solid transparent;border-radius:14px;padding:9px 4px 8px;background:var(--bg2);color:var(--text);text-align:center;font-family:'Inter',sans-serif;cursor:pointer;}
@@ -17866,10 +17860,12 @@ body:has(#page-cases.active):not(:has(.rest-timer-bar.visible)) main{padding-bot
 .eg-btn.go{background:var(--accent);color:#0d1004;box-shadow:inset 0 -4px 0 rgba(0,0,0,.2);}
 .eg-btn.go:active{transform:translateY(2px);box-shadow:inset 0 -1px 0 rgba(0,0,0,.2);}
 .eg-btn.buy{background:var(--bg4);color:var(--text);}.eg-btn.buy:active{transform:translateY(1px);}
+.eg-btn s{font-weight:500;opacity:.62;text-decoration-thickness:1.5px;}
 .eg-btn.short{color:var(--muted);}.eg-btn.short .coin-icon{opacity:.55;}
 #caseModal.auto .hx[data-phase=ready] :is(.hx-ready,.hx-x){display:none;}
 @media(max-height:720px){.eb-panel{padding:10px 16px 12px;}.eg-pick button{padding:7px 4px 6px;}.eg-pick img{height:34px;margin-bottom:3px;}.eb-info{margin:10px 0 9px;}.eg-act{margin-top:12px;}}
 @media(max-height:600px){.eg-pick img{display:none;}.eg-btn{height:48px;}}
+@media(max-width:389px){.eg-act.two .eg-off{display:grid;line-height:1.15;text-align:left;}.eg-act.two .eg-off s{font-size:12.5px;}}
 @media(max-width:350px){.eg-key{font-size:12px;}.eg-key span{gap:4px;}.eg-btn{padding:0 14px;}.eg-pick{gap:7px;}.eg-pick em{font-size:12px;}.eg-name{font-size:19px;}.eg-count{font-size:12.5px;}.eb-qty button{min-width:36px;padding:0 6px;}}
 @media(prefers-reduced-motion:reduce){#eggOn.got{animation:none;}}
 </style>
